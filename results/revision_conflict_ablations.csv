@@ -1,0 +1,12 @@
+,psnr_gain,psnr_gain,ssim_gain,ssim_gain
+,mean,std,mean,std
+method,,,,
+ml_gate_tbest,2.4376,0.0134,0.1018,0.0005
+ml_prob_desc_t05,2.4833,0.0346,0.1003,0.001
+ml_reverse_t05,2.7345,0.0094,0.0993,0.0002
+ml_rule_t05,2.4589,0.0108,0.1027,0.0001
+ml_rule_tbest,2.4376,0.0134,0.1018,0.0005
+ml_smart_nlm,2.8893,0.0274,0.1366,0.0002
+ml_suppress_unsharp,2.9323,0.0235,0.1271,0.0001
+oracle_v2,2.6875,0.0,0.1074,0.0
+single_rule_v2,1.3603,0.0772,0.0806,0.001
