@@ -1,0 +1,7 @@
+Class,Image,PSNR,SSIM
+noisy,noisy_0001.png,18.27,0.6283
+blurry,blurry_0001.png,43.43,0.9866
+clean,clean_0001.png,20.08,0.6622
+hazy,hazy_0001.png,21.25,0.6305
+jpeg_compressed,jpeg_compressed_0000.png,29.99,0.9407
+low_light,low_light_0000.png,20.88,0.2796

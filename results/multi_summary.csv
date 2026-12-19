@@ -1,0 +1,13 @@
+combo,method,psnr_before,psnr_after,psnr_gain,ssim_before,ssim_after,ssim_gain
+blurry+noisy,llm,14.3339,19.2125,4.8786,0.1002,0.3794,0.2792
+blurry+noisy,rule,14.3339,19.2125,4.8786,0.1002,0.3794,0.2792
+blurry+noisy,single,14.3339,19.1401,4.8062,0.1002,0.3818,0.2816
+hazy+jpeg_compressed,llm,8.1091,8.2232,0.1141,0.3214,0.3291,0.0078
+hazy+jpeg_compressed,rule,8.1091,8.2232,0.1141,0.3214,0.3291,0.0078
+hazy+jpeg_compressed,single,8.1091,8.1032,-0.0059,0.3214,0.3193,-0.002
+low_light+noisy,llm,9.9868,10.5476,0.5608,0.1422,0.2923,0.1501
+low_light+noisy,rule,9.9868,10.5476,0.5608,0.1422,0.2923,0.1501
+low_light+noisy,single,9.9868,10.2242,0.2373,0.1422,0.2863,0.1441
+low_light+noisy+jpeg_compressed,llm,10.3098,10.3904,0.0806,0.2428,0.2499,0.0071
+low_light+noisy+jpeg_compressed,rule,10.3098,10.3904,0.0806,0.2428,0.2499,0.0071
+low_light+noisy+jpeg_compressed,single,10.3098,10.3349,0.0251,0.2428,0.2611,0.0182
