@@ -194,4 +194,4 @@ results/restoration_metrics_all.csv
 results/multi_metrics_all.csv
 results/partial_rows.csv
 .dist/
-*.pth
+*.pthreal_images/
