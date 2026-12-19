@@ -1,16 +1,18 @@
+import os
 import torch
 import torch.nn as nn
 from torchvision import models, datasets, transforms
 from torch.utils.data import DataLoader
 
-TEST_DIR = r"G:\My Drive\MAIR_Project_V2\dataset_split\test"      # change to your test folder
-CKPT = "models/degradation_classifier.pth"
+PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.join(PROJECT_DIR, "dataset_split", "test")
+CKPT = os.path.join(PROJECT_DIR, "models", "degradation_classifier.pth")
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 model = models.resnet18(weights=None)
 model.fc = nn.Sequential(nn.Dropout(0.3), nn.Linear(model.fc.in_features, 6))
-model.load_state_dict(torch.load(CKPT, map_location=device))
+model.load_state_dict(torch.load(CKPT, map_location=device, weights_only=True))
 model = model.to(device).eval()
 
 tf = transforms.Compose([
