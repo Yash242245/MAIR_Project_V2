@@ -1,0 +1,5 @@
+,psnr,psnr,ssim,ssim,time_ms,time_ms,est_sigma,est_sigma
+,mean,std,mean,std,mean,std,mean,std
+method,,,,,,,,
+bm3d_blind,5.5247,0.8194,0.2386,0.0411,3402.0939,1198.0986,27.5883,5.0251
+gauss5,6.5016,1.775,0.2592,0.0849,0.1937,0.0696,0.0,0.0

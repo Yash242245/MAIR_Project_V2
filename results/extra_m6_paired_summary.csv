@@ -1,0 +1,9 @@
+dataset,method,psnr,ssim,hit
+LOL-eval15 (n=15),Input,7.7733,0.1914,-
+LOL-eval15 (n=15),Ours (ML+Gate+Sup),16.5774,0.5991,15/15
+LOL-eval15 (n=15),Gamma 0.25,16.8839,0.6354,-
+LOL-eval15 (n=15),PromptIR (35.6M),7.7812,0.188,-
+SIDD-val (n=1280/1280),Input,23.6624,0.3281,-
+SIDD-val (n=1280/1280),Ours (ML+Gate+Sup),11.201,0.2772,1120/1280
+SIDD-val (n=1280/1280),Gauss5,28.8784,0.6038,-
+SIDD-val (n=1280/1280),PromptIR (35.6M),24.3218,0.3785,-

@@ -1,0 +1,4 @@
+real,naive_psnr,naive_ssim,oracle_sup_psnr,oracle_sup_ssim,true_oracle_psnr,true_oracle_ssim
+0,2.6265,0.1063,3.0958,0.1307,4.4013,0.1435
+1,2.6156,0.1077,3.0698,0.1318,4.3811,0.144
+2,2.6473,0.1084,3.093,0.1321,4.3933,0.1453

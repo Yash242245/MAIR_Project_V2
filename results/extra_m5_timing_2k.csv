@@ -1,0 +1,13 @@
+res,pipeline,status,mean_ms,std_ms,peak_vram_mb
+224x224,ML+Rule (1xResNet+v2),ok,29.24,5.36,
+224x224,ML+Gate+Suppress (2xResNet+v2),ok,34.65,7.87,
+224x224,ML+Gate+SmartNLM (blur+noise),ok,230.44,11.57,
+224x224,"PromptIR (35.6M, fp32)",ok,157.14,2.84,672.6
+512x512,ML+Rule (1xResNet+v2),ok,72.67,5.07,
+512x512,ML+Gate+Suppress (2xResNet+v2),ok,79.9,4.66,
+512x512,ML+Gate+SmartNLM (blur+noise),ok,527.66,26.7,
+512x512,"PromptIR (35.6M, fp32)",ok,895.7,1.41,2525.4
+2K (2040x1404),ML+Rule (1xResNet+v2),ok,718.74,90.86,
+2K (2040x1404),ML+Gate+Suppress (2xResNet+v2),ok,734.81,79.49,
+2K (2040x1404),ML+Gate+SmartNLM (blur+noise),ok,1581.23,76.35,
+2K (2040x1404),"PromptIR (35.6M, fp32)",OOM,,,

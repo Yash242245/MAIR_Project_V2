@@ -1,0 +1,17 @@
+file,dataset,plan,gated_clean,in_niqe,ours_niqe,promptir_niqe,in_musiq,ours_musiq,promptir_musiq
+lol_1.png,lol,low_light,0,7.2376,7.16,8.0332,40.98,57.79,39.86
+lol_2.png,lol,low_light,0,6.1271,6.9315,7.8918,45.19,52.1,46.83
+lol_3.png,lol,low_light,0,7.2899,8.2924,10.9349,37.88,35.75,39.75
+lol_4.png,lol,low_light,0,9.5199,8.7952,15.2471,22.42,46.31,21.53
+realblur_1.png,realblur,low_light,0,4.2015,3.0464,4.488,46.4,57.67,47.9
+realblur_2.png,realblur,low_light,0,9.6389,7.4929,11.0275,19.22,30.88,18.69
+realblur_3.png,realblur,low_light,0,7.2417,6.0321,7.826,41.55,36.72,42.54
+realblur_4.png,realblur,low_light,0,7.3445,5.4043,8.6121,29.08,43.4,28.84
+rtts_1.png,rtts,clean,1,2.5053,2.5053,2.3442,46.34,46.34,47.63
+rtts_2.png,rtts,low_light+hazy,0,3.8993,3.6915,3.7269,66.59,63.39,62.27
+rtts_3.png,rtts,low_light+hazy,0,9.7151,8.8272,7.6423,43.82,42.97,45.7
+rtts_4.png,rtts,low_light+hazy,0,4.7698,4.8405,4.1892,50.28,50.01,55.32
+sidd_1.png,sidd,clean,1,5.984,5.984,5.743,67.04,67.04,66.3
+sidd_2.png,sidd,low_light+hazy,0,5.4931,6.0418,7.2455,37.95,50.08,36.14
+sidd_3.png,sidd,clean,1,5.4289,5.4289,6.6948,55.4,55.4,53.58
+sidd_4.png,sidd,clean,1,4.3925,4.3925,4.986,58.27,58.27,61.81
