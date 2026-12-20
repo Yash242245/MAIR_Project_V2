@@ -1,0 +1,7 @@
+combo,d_psnr,d_ssim
+blurry,-0.7302,-0.005
+clean,,-0.0249
+hazy,21.3603,0.4577
+jpeg_compressed,-0.44,-0.0113
+low_light,11.8608,0.508
+noisy,8.8697,0.418

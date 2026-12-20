@@ -1,0 +1,4 @@
+mode,exact,micro_f1,macro_f1,dPSNR,infer_ms
+resize_224,0.1444,0.5,0.3468,2.392,
+5patch_mean,0.5222,0.8085,0.8009,3.7082,57.03
+5patch_max,0.5889,0.9057,0.9005,2.7932,57.03

@@ -3,21 +3,20 @@
 
 \usepackage{cite}
 \usepackage{amsmath,amssymb,amsfonts}
-\usepackage{algorithmic}
 \usepackage{graphicx}
 \usepackage{textcomp}
 \usepackage{xcolor}
 \usepackage{booktabs}
-\usepackage{multirow}
-\usepackage{url}
+\usepackage{xurl}
 \usepackage{microtype}
 \usepackage{array}
 
 \graphicspath{{figures/}}
+\setlength{\emergencystretch}{2em}
 
 \begin{document}
 
-\title{Multi-Label Degradation Detection for Classical Restoration Toolchains}
+\title{Multi-Label Degradation Detection for Classical Restoration Toolchains: Synthetic Gains, Real-World Failures, and Domain-Gap Fixes}
 
 \author{
 \IEEEauthorblockN{Yash Pahariya}
@@ -33,369 +32,325 @@ Rajkiya Engineering College, Kannauj, India}
 \maketitle
 
 \begin{abstract}
-Composite image degradations (such as low light paired with sensor noise and JPEG compression) challenge both single-label classifiers and monolithic neural restorers. This study evaluates how well a lightweight ResNet-18 multi-label detector paired with fixed classical OpenCV/SciPy operators restores multi-degradation images—and where this simple approach fails—while explicitly noting that primary training and in-distribution testing rely on synthetic recipes. A 3-seed $2\times 2$ factorial experiment reveals that mixed training data accounts for most of the gain over single-label baselines ($15.74\%$ to $91.34\%$ exact match with soft-target softmax), while binary cross-entropy (BCE) provides a consistent additional edge ($92.27\%$ exact match). With all rules and thresholds frozen on validation, our gated pipeline exceeds a fixed-operator naive oracle ($+2.89$ vs.\ $+2.63$~dB) and stays ahead on a shifted synthetic out-of-distribution generator ($+2.45$ vs.\ $+1.66$~dB for \texttt{Single+Rule}), while remaining below a brute-force subset/order upper bound ($+4.39$~dB). Compared zero-shot against pretrained \texttt{PromptIR} (35.6M params), it runs $4.5\times$--$11.2\times$ faster at $224^2$--$512^2$ and completes native 2K inference ($734.8$~ms) where untiled fp32 \texttt{PromptIR} runs out of memory on a 6~GB GPU. On full paired real-world benchmarks, it succeeds on LOL-v1 \texttt{eval15} ($15/15$ detected, $+8.80$~dB), but on all 1,280 SIDD validation patches false-positive \texttt{low\_light} triggers ($85.9\%$) collapse overall PSNR from $23.66$ to $11.20$~dB despite $87.5\%$ noise recall—pinpointing real-world exposure domain shift as the main bottleneck.
+Composite image degradations break single-label classifiers and single-task restorers. We study a ResNet-18 multi-label detector driving five fixed OpenCV/SciPy operators across synthetic in-distribution (ID) mixtures, two out-of-distribution (OOD) sets, native 2K images, and three full paired real-world benchmarks (LOL-v1 \texttt{eval15}, SIDD validation, and the official 980-pair RealBlur-J test split), comparing directly against both zero-shot 3-task \texttt{PromptIR} and a 5-task \texttt{PromptIR} fine-tuned on the exact same 560 DIV2K training images. In a 3-seed $2\times 2$ factorial, mixed training data drives most of the accuracy gain, while BCE ($92.27\%$) and soft-target softmax ($91.34\%$) are statistically comparable (McNemar $p=0.054$--$0.88$). Adding leak-free real indoor data (\texttt{LOL our485}), adaptive luminance-matched gamma, validation-selected stage orders, and native 2K 5-patch voting substantially closes the domain gap: native 2K micro-F1 jumps from $0.3952$ (resize-$224^2$, exact match $0.0000$) to $0.9057$ ($57.0$~ms, exact match $0.5889$); ID PSNR gain reaches $+4.09$~dB ($+4.45$~dB shifted OOD, $+3.51$~dB BSRGAN OOD, beating fine-tuned 5-task \texttt{PromptIR} at $+3.43$~dB); LOL \texttt{eval15} achieves $15/15$ exact detection and $0/15$ false positives on normal-light negatives ($16.88$~dB); SIDD (1,280 patches, 40 scenes) improves by $+10.22$~dB ($11.20\to 21.42$~dB, SSIM $0.4363$); and RealBlur-J (980 pairs, 50 scenes) improves by $+3.18$~dB ($18.05\to 21.23$~dB). Notably, fine-tuned 5-task \texttt{PromptIR} (35.6M params) collapses even further on SIDD ($19.39$~dB, SSIM $0.2779$) and RealBlur-J ($16.25$~dB, SSIM $0.5344$), showing that extreme synthetic training physics—not merely classical operators—drives the real-world failure.
 \end{abstract}
 
 \begin{IEEEkeywords}
-multi-label classification, composite image degradation, classical image restoration, out-of-distribution evaluation, equivalence testing, real-world benchmarking
+multi-label classification, composite image degradation, classical image restoration, out-of-distribution evaluation, real-world benchmarking, domain gap
 \end{IEEEkeywords}
 
 \section{Introduction}
-Real photographs often suffer multiple degradations at once, such as dim exposure combined with sensor noise, haze with compression artifacts, or camera blur with noise. Recent agentic restoration frameworks use vision-language or large language models (LLMs) to select and chain restoration specialists iteratively, including RestoreAgent~\cite{restoreagent}, JarvisIR~\cite{jarvisir}, HybridAgent~\cite{hybridagent}, and MAIR~\cite{mair}. Although expressive, these pipelines require heavy backbones and incur substantial inference latency; for example, MAIR reports $35.42$~s and $1.82$ tool invocations per image, compared with $63.04$~s and $5.15$ invocations for AgenticIR~\cite{mair}.
+Real photographs often combine multiple degradations, such as low light with sensor noise, haze with JPEG blocking, or camera shake with dim exposure. Recent agentic restoration frameworks use large language models (LLMs) or vision-language models (VLMs) to pick and sequence learned specialists, including AgenticIR~\cite{agenticir}, RestoreAgent~\cite{restoreagent}, JarvisIR~\cite{jarvisir}, HybridAgent~\cite{hybridagent}, 4KAgent~\cite{fourkagent}, and MAIR~\cite{mair}. These systems handle diverse inputs, but require large models and multi-second inference. For context only (different hardware and toolchains), MAIR~\cite{mair} reports $35.42$~s per image and cites $63.04$~s for AgenticIR.
 
-At the opposite extreme, end-to-end all-in-one neural restorers such as PromptIR~\cite{promptir} and AirNet~\cite{airnet} process images in a single forward pass, but their quality drops sharply on degradations outside their training scope and memory grows quickly at high resolution. This raises a practical engineering question: how far can a compact ResNet-18 multi-label detector driving a fixed classical OpenCV/SciPy operator bank go on composite degradations, where do classical toolchains genuinely fail, and how do they compare in quality, latency, and VRAM against a strong pretrained all-in-one baseline?
+All-in-one neural restorers such as AirNet~\cite{airnet}, PromptIR~\cite{promptir}, DA-CLIP~\cite{daclip}, MiOIR~\cite{mioir}, and AutoDIR~\cite{autodir} operate in one forward pass, but lose quality on degradations absent from training. Routing and conditioning frameworks such as MDIR~\cite{mdir}, UniRestorer~\cite{unirestorer}, CART~\cite{cart}, and Divide and Restore~\cite{divrestore} depend on accurate degradation estimation to avoid harmful expert calls.
 
-Earlier iterations of this work framed the system as a multi-agent pipeline with an LLM scheduler. Strict evaluation showed that framing was unsupported: an LLM planner tested on a free-tier quota could not be benchmarked across 720 pairs, and rule-based ordering accounted for little variance relative to operator choice and conflict rules. We therefore focus strictly on what our experiments measure: \emph{multi-label degradation detection for classical restoration toolchains}.
+This paper evaluates a lightweight baseline: a ResNet-18 multi-label detector driving five fixed OpenCV/SciPy operators with simple frozen rules. Rather than proposing a new restoration network or claiming parity with LLM agents, we test three concrete questions: (1) how much accuracy and PSNR come from loss function, training data, conflict rules, and stage ordering; (2) how does this small pipeline compare with both zero-shot and same-data fine-tuned \texttt{PromptIR} (35.6M params) in quality, speed, and memory up to native 2K; and (3) what causes real-world failures on LOL-v1, SIDD, and RealBlur-J, and how much does leak-free real indoor data fix them?
 
 Our main contributions are:
 \begin{enumerate}
-\item \textbf{Controlled $2\times 2$ factorial (3 seeds).} We separate training data distribution from loss function (softmax vs.\ BCE on single-only vs.\ mixed data) with validation-tuned thresholds across seeds 42--44, showing that mixed training data drives the main jump while BCE adds a consistent margin ($92.27\%$ vs.\ $91.34\%$ exact match).
-\item \textbf{Honest upper bounds and frozen conflict rules.} We separate the effect of suppressing unsharp masking from planning quality by reporting \texttt{NaiveOracle} ($+2.63$~dB), \texttt{Oracle+Suppress} ($+3.09$~dB), and a brute-force subset/permutation \texttt{TRUE Oracle} ($+4.39$~dB) across three degradation realizations, alongside a shifted out-of-distribution (OOD) generator with zero re-tuning.
-\item \textbf{Rigorous statistics and equivalence testing.} We report 10,000-resample cluster bootstrap 95\% confidence intervals (CIs) and Wilcoxon signed-rank tests over $N=120$ source images across all three seeds, plus formal two one-sided tests (TOST) confirming that the clean gate causes zero loss on degraded images ($0/2{,}160$ gated per seed, $p_{\mathrm{TOST}}=0.0$).
-\item \textbf{Pretrained neural baseline and multi-resolution timing.} We evaluate official pretrained \texttt{PromptIR} (35.6M params, zero-shot) on the exact same 720 composite pairs and single/clean conditions, and benchmark warmed-up runtime and VRAM at $224\times 224$, $512\times 512$, and native 2K ($2040\times 1404$).
-\item \textbf{Full paired real-world evaluation and failure diagnosis.} Beyond a 16-image qualitative and no-reference IQA (NIQE/MUSIQ) check, we evaluate paired PSNR/SSIM on all 15 LOL-v1 \texttt{eval15} images and all 1,280 SIDD validation patches, exposing an exact domain-gap failure mode where false-positive \texttt{low\_light} triggers severely degrade indoor smartphone photos.
+\item \textbf{Controlled $2\times 2$ factorial and upper bounds.} Across three seeds on a leak-free DIV2K split with an extended threshold grid ($\tau\in[0.001,0.90]$), we isolate loss from data, test constant-policy baselines, select stage order per label set on validation, and split the brute-force oracle gap into ordering ($56.1\%$) and subset selection ($43.9\%$).
+\item \textbf{Fair neural baseline and multi-resolution scaling.} We evaluate both zero-shot 3-task \texttt{PromptIR} and a 5-task \texttt{PromptIR} fine-tuned on the exact same 560 DIV2K mixed images, measure matched-resolution VRAM and CPU/GPU latency breakdown against tiled fp16 \texttt{PromptIR} at $224^2$, $512^2$, and 2K ($2040\times 1404$), and cure the 2K downsampling collapse using $57.0$~ms 5-patch native voting.
+\item \textbf{Full paired real-world benchmarks and leak-free fix.} We test on LOL-v1 \texttt{eval15} (15 low + 15 normal negatives), all 1,280 SIDD validation patches (40 scenes), and the official 980-pair RealBlur-J test split (50 scenes). Adding leak-free \texttt{LOL our485} indoor data and adaptive gamma lifts SIDD by $+10.22$~dB and RealBlur-J by $+3.18$~dB, outperforming fine-tuned 5-task \texttt{PromptIR} on both datasets.
 \end{enumerate}
 
 \section{Related Work}
-\subsection{Classical and Learning-Based Multi-Degradation Restoration}
-RL-Restore~\cite{rlrestore} pioneered reinforcement-learning selection of small CNN operators for composite distortions. Modern all-in-one neural restorers replace explicit tool selection with unified architectures conditioned on degradation representations, prompts, or diffusion priors, including AirNet~\cite{airnet}, PromptIR~\cite{promptir}, DA-CLIP~\cite{daclip}, MiOIR~\cite{mioir}, and AutoDIR~\cite{autodir}. In practice, pretrained all-in-one models excel on their training tasks (for instance, dehazing, deraining, and Gaussian denoising in PromptIR) but do not generalize cleanly to unseen degradation types such as severe low light or blur, and their attention blocks demand gigabytes of GPU memory at megapixel resolution.
+\subsection{Multi-Degradation Conditioning and Routing}
+RL-Restore~\cite{rlrestore} learned to chain small CNN operators for composite distortions. Unified all-in-one networks condition a shared backbone on degradation embeddings, prompts, or vision-language features: AirNet~\cite{airnet}, PromptIR~\cite{promptir}, DA-CLIP~\cite{daclip}, MiOIR~\cite{mioir}, and AutoDIR~\cite{autodir}. Closest to our routing setup, MDIR~\cite{mdir} predicts multi-label tags for mixed images, UniRestorer~\cite{unirestorer} analyzes routing errors from misestimated degradations, CART~\cite{cart} supervises composite routing with multi-hot labels, and Divide and Restore~\cite{divrestore} pairs a compact CNN classifier with modular experts.
 
-\subsection{Agentic Restoration Pipelines}
-RestoreAgent~\cite{restoreagent} introduced multimodal LLM planning to determine restoration order and tool parameters. JarvisIR~\cite{jarvisir} fine-tuned a VLM controller for in-the-wild degradation pipelines, HybridAgent~\cite{hybridagent} combined fast heuristic routing with selective VLM fallback, and MAIR~\cite{mair} proposed multi-agent scheduling guided by a reverse-degradation ordering prior. More recent agentic frameworks explore plug-and-play domain agents (Derain-Agent~\cite{derainagent}), interactive multi-agent coordination (IAMAgent~\cite{iamagent}), self-evolving causal memory (Causal-AgentIR~\cite{causalagentir}), and scene-aware skill evolution (SkillIR~\cite{skillir}). Our study borrows the problem framing of composite restoration and explicit stage ordering, but evaluates a lightweight detection-plus-fixed-rules alternative rather than claiming parity with full VLM-agent systems. Because our local compute budget does not support running full MAIR or AgenticIR locally, we cite their published runtimes ($35.42$~s and $63.04$~s per image~\cite{mair}) strictly for context while running pretrained \texttt{PromptIR} directly on our own test split.
+\subsection{Agentic Restoration Systems}
+AgenticIR~\cite{agenticir} and RestoreAgent~\cite{restoreagent} use LLM/VLM planning to schedule specialist models. JarvisIR~\cite{jarvisir} targets autonomous driving, HybridAgent~\cite{hybridagent} pairs fast routing with a slow VLM for mixed distortions, 4KAgent~\cite{fourkagent} scales to 4K, and MAIR~\cite{mair} applies reverse-degradation ordering across three stages. Recent extensions explore domain agents (Derain-Agent~\cite{derainagent}), interactive multi-agent control (IAMAgent~\cite{iamagent}), causal memory (Causal-AgentIR~\cite{causalagentir}), and evolving skills (SkillIR~\cite{skillir}).
 
-\subsection{Real-World Restoration Benchmarks}
-Synthetic degradations often diverge from real camera physics. We evaluate generalization on standard real-world benchmarks: LOL-v1~\cite{lol} (\texttt{eval15}, 15 paired low/normal-light indoor images), SIDD~\cite{sidd} (1,280 paired real smartphone noise validation patches), RESIDE-RTTS~\cite{reside} (unpaired real outdoor haze), and RealBlur~\cite{realblur} (real camera-shake blur).
+\subsection{Real-World Datasets}
+We evaluate on LOL-v1~\cite{lol} (\texttt{eval15}: 15 paired low/normal-light images; \texttt{our485} used only for indoor retraining, disjoint from \texttt{eval15}), SIDD~\cite{sidd} (validation set: 1,280 patches across 40 scenes), and the official 980-pair RealBlur-J test split~\cite{realblur} (50 scenes). RESIDE-RTTS~\cite{reside} is used only for qualitative illustration. All datasets are used under their published academic terms.
 
-\section{System Design and Experimental Protocol}
-\subsection{Dataset and Synthetic Degradation Recipes}
-We use the 800 training images from DIV2K~\cite{div2k} ($2040\times 1404$ native resolution), split strictly by source image into 560 train, 120 validation, and 120 test images to prevent leakage. Training, validation, and in-distribution (ID) testing operate on $224\times 224$ center-cropped and resized patches. Five synthetic degradations are applied in sequence using fixed recipes:
+\section{Method and Experimental Setup}
+\subsection{Data Splits and Synthetic Degradation Recipes}
+We split the 800 DIV2K~\cite{div2k} training images ($2040\times 1404$) by source image into 560 train, 120 validation, and 120 test images. Unless noted (native 2K tests), images are center-cropped and resized to $224^2$. Five severe synthetic degradations are applied:
 \begin{itemize}
-\item \textbf{Blurry:} Gaussian blur, kernel size $k\in\{9,11,13,15,17\}$, $\sigma\sim\mathcal{U}(3.0,5.0)$.
-\item \textbf{Hazy:} Atmospheric scattering $I_t + A(1-t)$, transmission $t\sim\mathcal{U}(0.25,0.45)$, fixed airlight $A$.
-\item \textbf{JPEG:} JPEG re-encoding with quality $q\in[5,11]$.
-\item \textbf{Low light:} Power-law darkening $I^{\gamma}$, $\gamma\sim\mathcal{U}(3.5,5.0)$.
-\item \textbf{Noisy:} Additive white Gaussian noise, $\sigma\sim\mathcal{U}(30,60)$ on $[0,255]$.
+\item \textbf{Blurry (truncated Gaussian):} kernel $k\in\{9,11,13,15,17\}$, $\sigma\sim\mathcal{U}(3.0,5.0)$. Because $k<6\sigma$, these kernels are truncated Gaussians closer to smooth box blurs.
+\item \textbf{Hazy:} $I_t + A(1-t)$, transmission $t\sim\mathcal{U}(0.25,0.45)$, fixed airlight $A$.
+\item \textbf{JPEG:} JPEG encoding with quality $q\in[5,11]$.
+\item \textbf{Low light (\texttt{LL}):} $I^{\gamma}$, $\gamma\sim\mathcal{U}(3.5,5.0)$.
+\item \textbf{Noisy:} additive white Gaussian noise, $\sigma\sim\mathcal{U}(30,60)$ on $[0,255]$.
 \end{itemize}
-All six composite test sets follow the exact forward synthesis order: \texttt{blurry+noisy}, \texttt{hazy+jpeg\_compressed}, \texttt{low\_light+noisy}, \texttt{low\_light+noisy+jpeg\_compressed}, \texttt{low\_light+hazy}, and \texttt{blurry+jpeg\_compressed}, yielding $120\times 6 = 720$ composite test pairs per degradation realization (plus $120$ clean and $600$ single-degradation controls). Three independent realizations (RNG offsets 50k, 60k, 70k) are generated for multi-realization reporting.
+Training mixes draw $n\in\{0,1,2,3\}$ degradations uniformly with probabilities $[0.15,0.35,0.35,0.15]$ in random order, covering all $\binom{5}{1}+\binom{5}{2}+\binom{5}{3}=25$ subsets. Test composites follow fixed forward order: \texttt{blurry+noisy}, \texttt{hazy+\allowbreak jpeg\_compressed}, \texttt{LL+noisy}, \texttt{LL+noisy+\allowbreak jpeg\_compressed}, \texttt{LL+hazy}, and \texttt{blurry+\allowbreak jpeg\_compressed} ($120\times 6=720$ pairs per realization, plus 120 clean and 600 single controls). Three realizations use RNG offsets 50k, 60k, and 70k.
 
-To test off-recipe robustness without re-tuning, we construct a \textbf{shifted OOD test set} (720 pairs, 120 test images) replacing every generator family: Poisson--Gaussian shot/read noise instead of AWGN, oriented motion-blur kernels instead of isotropic Gaussian blur, milder/wider gamma $\gamma\sim\mathcal{U}(1.8,4.0)$, shifted haze airlight and transmission, and double JPEG re-encoding at $q\in[10,25]$.
+We build two OOD test sets on the same 120 source images without re-tuning: (1) \emph{Shifted OOD} (Poisson--Gaussian noise, oriented motion blur, $\gamma\sim\mathcal{U}(1.8,4.0)$, haze $t\in[0.30,0.55]$, double JPEG $q\in[10,25]$), and (2) \emph{BSRGAN-style random-order OOD} (random order, $50\%$ down-up resize factor $\mathcal{U}(0.5,0.85)$, properly sized anisotropic Gaussian blur $k\in\{11,15,19\}$ with $\sigma_x,\sigma_y\sim\mathcal{U}(0.8,2.8)$, milder shot/read noise, JPEG $q\in[15,40]$, $\gamma\sim\mathcal{U}(1.6,3.2)$, haze $t\in[0.40,0.70]$).
 
-\subsection{Detection Architecture and $2\times 2$ Factorial Controls}
-All classifiers use ImageNet-pretrained ResNet-18~\cite{resnet} with a dropout-linear head (\texttt{Dropout(0.3)}, \texttt{Linear(512, C)}): $11{,}179{,}077$ parameters for 5-logit BCE and $11{,}179{,}590$ parameters for 6-class softmax. Only lossless horizontal/vertical flips are used during training so degradation cues are not altered. We train with AdamW ($\text{lr}=10^{-4}$, weight decay $10^{-4}$, cosine schedule, 25 epochs, batch size 32) on an NVIDIA GeForce RTX~4050 Laptop GPU (6~GB VRAM) across three seeds (42, 43, 44).
+\subsection{Classifiers, $2\times 2$ Factorial, and Leak-Free Indoor Retraining}
+All classifiers use ImageNet-pretrained ResNet-18~\cite{resnet} with a \texttt{Dropout(0.3)} + \texttt{Linear(512, C)} head ($11{,}179{,}077$ params for 5-logit BCE; $11{,}179{,}590$ for 6-class softmax), lossless flips only, AdamW ($\text{lr}=10^{-4}$, weight decay $10^{-4}$, cosine decay, batch 32), seeds 42--44.
 
-To avoid confounding loss function with training data, we train all four cells of a $2\times 2$ factorial across seeds 42--44:
-\begin{enumerate}
-\item \texttt{softmax\_single}: 6-class cross-entropy on single-degradation-only data (3,360 samples/epoch).
-\item \texttt{bce\_single}: 5-logit BCE on the same single-degradation-only data (clean = all zeros).
-\item \texttt{softmax\_mixed}: 6-class cross-entropy on mixed data ($n\in\{0,1,2,3\}$ degradations, probabilities $[0.15,0.35,0.35,0.15]$) with normalized multi-hot soft targets.
-\item \texttt{bce\_mixed} (ours): 5-logit BCE on the same mixed data distribution.
-\end{enumerate}
-Every cell uses a detection threshold $\tau^*$ tuned solely on the validation set ($1{,}440$ samples/seed) by maximizing macro-F1 over $\tau\in[0.05,0.90]$.
+For the synthetic $2\times 2$ factorial (25 epochs), we compare \texttt{softmax\_single} (6-class CE, single-only), \texttt{bce\_single} (5-logit BCE, single-only), \texttt{softmax\_mixed} (6-class CE, normalized multi-hot soft targets, mixed), and \texttt{bce\_mixed} (5-logit BCE, mixed). Each tunes $\tau^*$ on validation (1,440 samples/seed) over $\tau\in[0.001,0.90]$ maximizing macro-F1.
 
-\subsection{Classical Operator Bank, Fixed Stage Order, and Frozen Rules}
-A 40-configuration validation sweep over 30 validation images (\texttt{results/tool\_sweep.csv}) selected the \emph{tuned bank} (replacing our earlier \emph{default bank} operators):
+To test whether real indoor exposure negatives reduce false \texttt{low\_light} predictions without leaking any test data, we train \texttt{indoor\_bce\_mixed} (20 epochs, 3 seeds) on: (i) the 560 DIV2K train images with widened $\gamma\sim\mathcal{U}(2.2,5.0)$, (ii) the 485 real normal-exposure indoor images from \texttt{LOL our485/high} labeled \texttt{low\_light}$=0$ ($35\%$ clean, $65\%$ with synthetic noise/blur/JPEG/haze), and (iii) the 485 real dark images from \texttt{LOL our485/low} labeled \texttt{low\_light}$=1$ with the \texttt{noisy} BCE bit masked out (unknown real sensor noise). Neither \texttt{LOL eval15}, \texttt{SIDD val}, nor \texttt{RealBlur-J} is ever touched during training or threshold tuning.
+
+\subsection{Classical Operators, Stage Ordering, Rules, and 2K Voting}
+A 40-configuration sweep on 30 validation images selected five operators:
 \begin{itemize}
-\item \texttt{jpeg\_compressed}: bilateral filter with diameter $d=5$ and equal spatial/range sigmas,
+\item \texttt{jpeg\_compressed}: bilateral filter with
 \begin{equation}
 \sigma_c = \sigma_s = 50, \quad d = 5.
 \end{equation}
-\item \texttt{noisy}: Gaussian filter ($5\times 5$, \texttt{gauss5}).
-\item \texttt{blurry}: unsharp mask ($\sigma=3, \alpha=2.0$, \texttt{sharpen\_s3\_a2}).
-\item \texttt{low\_light}: inverse gamma ($\gamma_{\mathrm{inv}}=0.25$).
-\item \texttt{hazy}: guided-filter Dark Channel Prior ($\omega=0.95, t_0=0.15$).
+\item \texttt{noisy}: $5\times 5$ Gaussian filter (\texttt{gauss5}).
+\item \texttt{blurry}: unsharp mask ($\sigma=3$, $\alpha=2.0$).
+\item \texttt{low\_light}: fixed inverse gamma ($\gamma_{\mathrm{inv}}=0.25$), or \emph{adaptive luminance-matched gamma}:
+\begin{equation}
+\gamma_{\mathrm{inv}} = \mathrm{clip}\!\left(\frac{\log(t/255)}{\log(\bar{L}/255)},\, 0.22,\, 0.85\right),
+\end{equation}
+with $t=107$ (near DIV2K val clean mean $111.7$) and $\bar{L}=\max(\text{mean gray}, 5.0)$.
+\item \texttt{hazy}: guided-filter Dark Channel Prior ($\omega=0.95$, $t_0=0.15$).
 \end{itemize}
-Note that these validation-selected operators are well matched to the extreme synthetic ID recipes (for instance, $\gamma_{\mathrm{inv}}=0.25$ nearly inverts $\gamma\sim\mathcal{U}(3.5,5.0)$), which we test explicitly on the shifted OOD generator and on real-world photos. The fixed execution order is $\pi_{\mathrm{fixed}}=[\text{jpeg}, \text{noisy}, \text{low\_light}, \text{hazy}, \text{blurry}]$. Two frozen post-detection rules address failure modes seen in validation:
-\begin{itemize}
-\item \textbf{Conflict-aware suppression (\texttt{Suppress}):} skip unsharp masking whenever \texttt{noisy} or \texttt{jpeg\_compressed} is also predicted, preventing noise/blocking amplification. (An optional \texttt{SmartNLM} variant swaps \texttt{gauss5} for NLM $h=30$ on \texttt{blurry+noisy} pairs, trading latency for SSIM.)
-\item \textbf{Two-stage clean gate (\texttt{Gate}):} run the 6-class \texttt{softmax\_single} network in front of \texttt{bce\_mixed}; if argmax predicts \texttt{clean}, emit an empty plan. Because both models remain loaded, this adds a second 11.2M-parameter network ($106.5$~MB combined eval VRAM at $224\times 224$).
-\end{itemize}
+The default order is $\pi_{\mathrm{fixed}}=[\text{jpeg}, \text{noisy}, \text{LL}, \text{hazy}, \text{blurry}]$. A validation-selected order (\texttt{ValOrder}) picks the best permutation per composite subset on 40 DIV2K validation images and freezes it for test. Post-detection rules are: conflict suppression (\texttt{Sup}: skip unsharp masking when \texttt{noisy} or \texttt{jpeg} is predicted), clean gate (\texttt{Gate}: 6-class \texttt{softmax\_single} argmax $=$\texttt{clean} skips all ops), and luminance guard (\texttt{LG}: suppress \texttt{low\_light} when $\bar{L}\ge L^*=65$, tuned strictly on DIV2K validation). For native 2K inputs, \emph{5-patch voting} runs ResNet-18 on five native $224^2$ crops (center + four quadrants) instead of downsampling $9\times$, averaging (\texttt{5patch\_mean}) or taking element-wise maxima (\texttt{5patch\_max}).
 
-\subsection{Baselines and Upper Bounds}
-We evaluate: (1) \texttt{Single+Rule} (\texttt{softmax\_single} thresholded at $\tau=0.20$), (2) \texttt{ML+Rule} (\texttt{bce\_mixed} at val-tuned $\tau^*$, no gate/suppression), (3) \texttt{ML+Gate+Suppress} (full frozen pipeline), (4) \texttt{NaiveOracle} (true degradation labels in $\pi_{\mathrm{fixed}}$, no conflict rule), (5) \texttt{Oracle+Suppress} (true labels in $\pi_{\mathrm{fixed}}$ with unsharp suppression, isolating planning from rule effects), (6) \texttt{TRUE Oracle} (brute-force best non-empty subset and permutation of true degradation operators per image maximizing PSNR gain, run across all 3 realizations), and (7) zero-shot pretrained \texttt{PromptIR}~\cite{promptir} ($35{,}592{,}263$ parameters, official 3-task dehaze/derain/denoise checkpoint, fp32 inference).
+\subsection{Neural Baselines and Oracles}
+We compare against constant policies (\texttt{always\_gauss5}, \texttt{always\_gamma\_0.25}, \texttt{always\_gauss5+gamma}, \texttt{always\_full\_chain}, \texttt{always\_unsharp}), three oracle tiers (\texttt{NaiveOracle}: true labels in $\pi_{\mathrm{fixed}}$, no \texttt{Sup}; \texttt{Oracle+Sup}: true labels in $\pi_{\mathrm{fixed}}$ with \texttt{Sup}; \texttt{TRUE Oracle}: brute-force best non-empty subset and permutation of true ops), zero-shot pretrained 3-task \texttt{PromptIR}~\cite{promptir} (35.6M params), and a \emph{same-data fine-tuned 5-task} \texttt{PromptIR} (\texttt{PromptIR-5task FT}) trained in fp16 for 10 epochs ($1{,}120$ samples/epoch, $96^2$ random crops, effective batch 16, L1 loss $0.1221\to 0.0795$, 30~min on RTX~4050) on the exact same 560 DIV2K mixed images.
 
 \section{Results}
-\subsection{$2\times 2$ Factorial: Separating Loss from Training Data}
-Table~\ref{tab:m3} presents the 3-seed $2\times 2$ factorial results on the unified ID test set (720 composite pairs, realization 0) with validation-tuned $\tau^*$ per seed and cell.
+\subsection{$2\times 2$ Factorial with Extended Threshold Grid}
+Table~\ref{tab:m3} reports 3-seed results on the synthetic ID test set (720 pairs, realization 0).
 
-\begin{table}[t]
+\begin{table}[!t]
 \centering
-\caption{3-Seed $2\times 2$ Factorial (Loss $\times$ Training Data) with Validation-Tuned $\tau^*$ on the Unified ID Test Set (720 Pairs).}
+\caption{3-Seed $2\times 2$ Factorial on ID Test (720 Pairs, r0). Mean $\pm$ SD Across 3 Seeds; Extended Grid $\tau\in[0.001,0.90]$.}
 \label{tab:m3}
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{lccccc}
 \toprule
-Cell & Val $\tau^*$ & Val F1 & ID Exact & ID $\mu$-F1 & ID Macro-F1 \\
+Cell & Val $\tau^*$ & Val F1 & Exact & $\mu$-F1 & Macro-F1 \\
 \midrule
-\texttt{bce\_single}     & $0.05{\pm}0.00$ & $0.7249{\pm}0.0046$ & $0.0264{\pm}0.0121$ & $0.6433{\pm}0.0053$ & $0.5158{\pm}0.0094$ \\
-\texttt{softmax\_single} & $0.05{\pm}0.00$ & $0.7663{\pm}0.0042$ & $0.1574{\pm}0.0177$ & $0.6978{\pm}0.0057$ & $0.6028{\pm}0.0092$ \\
-\texttt{softmax\_mixed}  & $0.20{\pm}0.00$ & $0.9782{\pm}0.0023$ & $0.9134{\pm}0.0058$ & $0.9787{\pm}0.0014$ & $0.9804{\pm}0.0013$ \\
-\textbf{\texttt{bce\_mixed} (ours)} & $0.65{\pm}0.05$ & $\mathbf{0.9826{\pm}0.0004}$ & $\mathbf{0.9227{\pm}0.0064}$ & $\mathbf{0.9810{\pm}0.0025}$ & $\mathbf{0.9823{\pm}0.0025}$ \\
+\texttt{bce\_single}     & $0.001$--$0.002$ & $0.8164{\pm}0.0290$ & $0.4157{\pm}0.1105$ & $0.8139{\pm}0.0425$ & $0.7919{\pm}0.0396$ \\
+\texttt{softmax\_single} & $0.02{\pm}0.00$  & $0.8076{\pm}0.0115$ & $0.3259{\pm}0.0197$ & $0.7743{\pm}0.0101$ & $0.7266{\pm}0.0144$ \\
+\texttt{softmax\_mixed}  & $0.20{\pm}0.00$  & $0.9782{\pm}0.0023$ & $0.9134{\pm}0.0058$ & $0.9787{\pm}0.0014$ & $0.9804{\pm}0.0013$ \\
+\texttt{bce\_mixed}      & $0.65{\pm}0.05$  & $0.9826{\pm}0.0004$ & $0.9227{\pm}0.0064$ & $0.9810{\pm}0.0025$ & $0.9823{\pm}0.0025$ \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
-Two clear conclusions follow. First, \textbf{mixed training data drives the vast majority of the performance jump}: even with softmax and soft normalized targets, moving from single-only to mixed data lifts exact-match accuracy from $15.74\%$ to $91.34\%$. Single-only training collapses regardless of loss (\texttt{bce\_single}: $2.64\%$). Second, \textbf{BCE consistently outperforms soft-target softmax on identical mixed data} across all three seeds ($+0.93\%$ exact match, $+0.23\%$ micro-F1, $+0.19\%$ macro-F1), with better probability separation ($\tau^*=0.65$ vs.\ $0.20$). A per-class validation threshold sweep ($\tau=[0.8,0.5,0.7,0.6,0.5]$) yielded $0.9347$ exact match ($0.9836$ micro-F1) versus $0.9361$ ($0.9842$) for a single global $\tau=0.60$ on seed 42, so we retain a single global threshold.
+Extending $\tau$ below $0.05$ lifts single-trained exact match to $0.30$--$0.52$ (\texttt{bce\_single}) and $0.31$--$0.35$ (\texttt{softmax\_single}). Mixed training data still contributes roughly $+50$ to $+60$ percentage points of exact match. On mixed data, \texttt{bce\_mixed} and \texttt{softmax\_mixed} are statistically comparable (exact McNemar: $p=0.2295$ s42, $p=0.0541$ s43, $p=0.8776$ s44). Best-epoch validation exact match for \texttt{bce\_mixed} was $1{,}355/1{,}440$ ($0.9410$) across all three seeds, with distinct match-vector hashes (\texttt{e1e5fd8c86}, \texttt{ac8b3bf08a}, \texttt{5ce0439a88}), confirming independent error sets. Single-label validation accuracy of \texttt{softmax\_single} (720 single/clean images) is $0.9963\pm 0.0008$.
 
-On mixed-test per-class F1 (3-seed mean), \texttt{blurry} reaches $0.9993$, \texttt{jpeg\_compressed} $0.9945$, \texttt{hazy} $0.9904$, \texttt{noisy} equals $0.9800$, and \texttt{low\_light} reaches $0.9598$ (recall $0.9407$, $21.3$ FN/seed). Single-label validation accuracy is $0.9963\pm 0.0008$ (seeds 42--44: $0.9958, 0.9958, 0.9972$). Note that during training-history logging, the best-epoch multi-label validation exact match hit an identical count ($1{,}355/1{,}440 = 0.9410$) across all three seeds, though at distinct epochs (19, 20, 25) and distinct macro-F1 values ($0.9815, 0.9805, 0.9802$).
+\subsection{Unified Realization-0 ID, OOD, and Fine-Tuned PromptIR}
+Table~\ref{tab:main} compares every method on the \emph{exact same} realization-0 ID test set (720 pairs), plus both OOD sets where measured.
 
-\subsection{Unified ID, Shifted OOD, and Brute-Force Oracle Comparison}
-Table~\ref{tab:main} reports restoration quality across the unified ID test set (3 realizations $\times$ 3 seeds), the shifted OOD test set (3 seeds, zero re-tuning), and the three oracle tiers across all three realizations.
-
-\begin{table}[t]
+\begin{table}[!t]
 \centering
-\caption{Composite Restoration Quality ($\Delta$PSNR dB / $\Delta$SSIM) on Unified ID (3 Realizations $\times$ 3 Seeds) and Shifted OOD (3 Seeds, Zero Re-Tuning).}
+\caption{Matched Realization-0 Composite Restoration ($\Delta$PSNR dB, Mean $\pm$ Across-Image SD on ID; 3-Seed Mean for Detectors).}
 \label{tab:main}
 \scriptsize
-\setlength{\tabcolsep}{4pt}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
-Method & ID $\Delta$PSNR & ID $\Delta$SSIM & OOD $\Delta$PSNR & OOD $\Delta$SSIM \\
+Method & ID Abs. & ID $\Delta$PSNR & Shifted OOD & BSRGAN OOD \\
 \midrule
-\texttt{Single+Rule}        & $1.3753{\pm}2.4269$ & $0.0816$ & $1.6552{\pm}3.4326$ & $0.0953$ \\
-\texttt{PromptIR} (35.6M, r0)$^*$ & $2.1184{\pm}3.5918$ & $0.0836$ & -- & -- \\
-\texttt{ML+Rule}            & $2.4178{\pm}3.5848$ & $0.1018$ & $2.1721{\pm}3.7263$ & $0.1328$ \\
-\textbf{\texttt{ML+Gate+Suppress}} & $\mathbf{2.8851{\pm}3.6914}$ & $\mathbf{0.1261}$ & $\mathbf{2.4539{\pm}3.7625}$ & $\mathbf{0.1427}$ \\
+\texttt{Input}                        & $11.97{\pm}4.26$ & $0.00$  & $0.00$  & $0.00$ \\
+\texttt{always\_gamma\_0.25}          & $8.38{\pm}2.93$  & $-3.59$ & --      & -- \\
+\texttt{always\_gauss5+gamma}         & $8.73{\pm}3.47$  & $-3.24$ & --      & -- \\
+\texttt{always\_gauss5}               & $12.87{\pm}4.99$ & $+0.90$ & --      & -- \\
+\texttt{always\_full\_chain}          & $13.38{\pm}3.34$ & $+1.41$ & --      & -- \\
+\texttt{PromptIR} (3-task zs)$^*$     & $14.09$          & $+2.12$ & --      & -- \\
+\texttt{ML+Rule}                      & $14.41{\pm}3.89$ & $+2.44$ & --      & -- \\
+\texttt{Single+Rule} ($\tau^*=0.02$)  & $14.44{\pm}4.26$ & $+2.47$ & --      & -- \\
+\texttt{ML+Gate+Sup}                  & $14.86{\pm}4.31$ & $+2.89$ & --      & -- \\
+\texttt{ML+Gate+Sup+LG}               & $15.01{\pm}3.93$ & $+3.04$ & --      & -- \\
+\texttt{ML+Gate+ValOrder+LG}          & $15.64{\pm}3.69$ & $+3.67$ & --      & -- \\
+\texttt{Indoor+Adapt}$\gamma$ (\texttt{ValOrder}) & $16.06$ & $+4.09$ & $+4.45$ & $\mathbf{+3.51}$ \\
+\textbf{\texttt{PromptIR-5task FT} (35.6M)} & $\mathbf{16.71}$ & $\mathbf{+4.74}$ & $\mathbf{+4.54}$ & $+3.43$ \\
 \midrule
-\texttt{NaiveOracle} (3 real)     & $2.6298{\pm}0.0161$ & $0.1075{\pm}0.0011$ & -- & -- \\
-\texttt{Oracle+Suppress} (3 real) & $3.0862{\pm}0.0143$ & $0.1315{\pm}0.0007$ & -- & -- \\
-\texttt{TRUE Oracle} (3 real)     & $4.3919{\pm}0.0102$ & $0.1443{\pm}0.0009$ & -- & -- \\
+\texttt{NaiveOracle} ($\pi_{\mathrm{fixed}}$, no \texttt{Sup}) & $14.60{\pm}3.81$ & $+2.63$ & -- & -- \\
+\texttt{Oracle+Sup} ($\pi_{\mathrm{fixed}}$, \texttt{Sup})       & $15.07{\pm}4.22$ & $+3.10$ & -- & -- \\
+\texttt{TRUE Oracle} (best sub.\ \& perm.)                       & $16.37$          & $+4.40$ & -- & -- \\
 \bottomrule
-\multicolumn{5}{l}{\scriptsize $^*$Pretrained 3-task checkpoint (dehaze, derain, denoise) evaluated zero-shot on realization 0.}
-\end{tabular}
+\end{tabular}%
+}
+\par\vspace{2pt}{\raggedright\scriptsize $^*$Pretrained 3-task checkpoint (dehaze, derain, denoise) evaluated zero-shot; \texttt{low\_light} and \texttt{blurry} are unseen. \texttt{Indoor+Adapt}$\gamma$ uses \texttt{indoor\_bce\_mixed} + adaptive gamma + \texttt{Sup} + \texttt{ValOrder}.\par}
 \end{table}
 
-Table~\ref{tab:main} replaces any earlier ``beating the oracle ceiling'' framing with a clear separation of rule and planning effects. \texttt{ML+Gate+Suppress} ($+2.89$~dB) exceeds the fixed-operator naive oracle ($+2.63$~dB) purely because \texttt{NaiveOracle} lacks the unsharp suppression rule. When both receive the same rule, \texttt{Oracle+Suppress} ($+3.09$~dB) sits $+0.22$ to $+0.29$~dB above our detector. Against the brute-force \texttt{TRUE Oracle} ($+4.39\pm 0.01$~dB across realizations 0--2: $4.4013, 4.3811, 4.3933$), \texttt{ML+Gate+Suppress} leaves $+1.50$ to $+1.57$~dB of headroom for adaptive operator selection and ordering. On the completely shifted OOD generator (Poisson--Gaussian noise, motion blur, altered gamma/haze, double JPEG), \texttt{ML+Gate+Suppress} drops moderately from $+2.89$ to $+2.45$~dB but retains a clear lead over \texttt{ML+Rule} ($+2.17$~dB) and \texttt{Single+Rule} ($+1.66$~dB).
+On synthetic ID mixtures, every learned pipeline exceeds all constant policies (best constant: $+1.41$~dB). Combining \texttt{indoor\_bce\_mixed}, adaptive gamma, and \texttt{ValOrder} reaches $+4.09$~dB on ID—within $0.65$~dB of the fine-tuned 35.6M-parameter \texttt{PromptIR-5task FT} ($+4.74$~dB)—while matching it on Shifted OOD ($+4.45$ vs.\ $+4.54$~dB) and edging it on BSRGAN random-order OOD ($+3.51$ vs.\ $+3.43$~dB, across all 3 seeds: $+3.50/+3.51/+3.52$). On single degradations (120 images each), \texttt{PromptIR-5task FT} scores $+21.36$~dB on \texttt{hazy}, $+11.86$~dB on \texttt{low\_light}, and $+8.87$~dB on \texttt{noisy}, yet drops on \texttt{blurry} ($-0.73$~dB), \texttt{jpeg} ($-0.44$~dB), and \texttt{clean} ($\Delta$SSIM $-0.0249$). Zero-shot 3-task \texttt{PromptIR} excels on Gaussian noise ($+10.76$~dB vs.\ $+6.53$~dB for \texttt{gauss5}) and \texttt{blurry+noisy} ($+5.71$ vs.\ $+2.22$~dB), but adds near zero on unseen \texttt{low\_light}, \texttt{blurry}, and \texttt{jpeg}.
 
-\subsection{Head-to-Head Comparison with Pretrained PromptIR}
-Table~\ref{tab:promptir} compares zero-shot \texttt{PromptIR} (35.6M params) against \texttt{ML+Gate+Suppress} on single degradations, clean controls, and all six composite pairs (realization 0, 120 images per class).
+\subsection{Detector Generalization on ID and OOD Sets}\label{sec:ood}
+Table~\ref{tab:ood} compares detector accuracy before and after adding leak-free \texttt{LOL our485} indoor data (3-seed mean, zero OOD re-tuning).
 
-\begin{table}[t]
+\begin{table}[!t]
 \centering
-\caption{Zero-Shot \texttt{PromptIR} (35.6M) vs.\ Classical Operators on Realization 0 (120 Images/Condition, $224\times 224$).}
-\label{tab:promptir}
+\caption{Detector Accuracy (3-Seed Mean, 720 Pairs Each) on ID, Shifted OOD, and BSRGAN-Style Random-Order OOD.}
+\label{tab:ood}
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
-\begin{tabular}{lcccc}
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcccccccc}
 \toprule
-Condition & \multicolumn{2}{c}{\texttt{PromptIR} (35.6M)} & \multicolumn{2}{c}{Tuned Bank (classical)} \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-5}
- & $\Delta$PSNR & $\Delta$SSIM & $\Delta$PSNR & $\Delta$SSIM \\
+Dataset & Model & Exact & $\mu$-F1 & Mac-F1 & Blur & Haze & JPEG & LL & Noise \\
 \midrule
-\texttt{clean}           & --      & $-0.0406$ & --      & $0.0000$ \\
-\texttt{blurry}          & $-0.65$ & $-0.0202$ & $+0.92$ & $+0.0606$ \\
-\texttt{jpeg\_compressed}& $-0.04$ & $-0.0003$ & $+0.37$ & $+0.0173$ \\
-\texttt{low\_light}      & $-0.07$ & $-0.0070$ & $+11.17$& $+0.4738$ \\
-\texttt{hazy}            & $+12.99$& $+0.3944$ & $+14.15$& $+0.4274$ \\
-\texttt{noisy}           & $\mathbf{+10.76}$ & $\mathbf{+0.4803}$ & $+6.53$ & $+0.2616$ \\
-\midrule
-\texttt{blurry+noisy}            & $\mathbf{+5.71}$ & $\mathbf{+0.3551}$ & $+2.22$ & $+0.0865$ \\
-\texttt{hazy+jpeg\_compressed}   & $+6.99$ & $+0.1064$ & $+7.60$ & $+0.1406$ \\
-\texttt{blurry+jpeg\_compressed} & $-0.32$ & $-0.0029$ & $-0.22$ & $-0.0158$ \\
-\texttt{low\_light+hazy}         & $+0.67$ & $-0.0463$ & $+1.44$ & $+0.1041$ \\
-\texttt{low\_light+noisy}        & $-0.30$ & $+0.0906$ & $+2.92$ & $+0.2126$ \\
-\texttt{ll+noisy+jpeg}           & $-0.03$ & $-0.0011$ & $+2.17$ & $+0.1166$ \\
-\midrule
-All 720 pairs mean & $+2.12$ & $+0.0836$ & $+2.63^\dagger$ & $+0.1063^\dagger$ \\
+ID (r0)     & \texttt{bce\_mixed}        & $0.9227$ & $0.9810$ & $0.9823$ & $0.9952$ & $0.9918$ & $0.9973$ & $0.9447$ & $0.9827$ \\
+ID (r0)     & \texttt{indoor\_bce\_mixed}& $0.9148$ & $0.9799$ & $0.9819$ & $0.9958$ & $1.0000$ & $0.9959$ & $0.9392$ & $0.9789$ \\
+Shifted OOD & \texttt{bce\_mixed}        & $0.7056$ & $0.9213$ & $0.9001$ & $0.6768$ & $0.9785$ & $0.9935$ & $0.8798$ & $0.9721$ \\
+Shifted OOD & \texttt{indoor\_bce\_mixed}& $0.7209$ & $0.9291$ & $0.9083$ & $0.6796$ & $0.9888$ & $0.9949$ & $0.9107$ & $0.9673$ \\
+BSRGAN OOD  & \texttt{bce\_mixed}        & $0.5190$ & $0.8393$ & $0.8362$ & $0.8094$ & $0.8607$ & $0.7983$ & $0.7862$ & $0.9265$ \\
+BSRGAN OOD  & \texttt{indoor\_bce\_mixed}& $0.5477$ & $0.8514$ & $0.8453$ & $0.7896$ & $0.8569$ & $0.7934$ & $0.8551$ & $0.9313$ \\
 \bottomrule
-\multicolumn{5}{l}{\scriptsize $^\dagger$Realization-0 \texttt{NaiveOracle} (without unsharp suppression; \texttt{ML+Gate+Suppress} = $+2.89$ dB).}
-\end{tabular}
+\end{tabular}%
+}
+\par\vspace{2pt}{\raggedright\scriptsize Per-class columns show F1. \texttt{LL} = \texttt{low\_light}. Applying \texttt{LG} ($L^*=65$) without haze gating hurts synthetic \texttt{LL+hazy} recall ($0.9447\to 0.7274$ on ID).\par}
 \end{table}
 
-The comparison highlights the exact trade-off between task-specific neural restorers and modular toolchains. On its in-scope tasks, \texttt{PromptIR} is formidable: it dominates Gaussian denoising ($+10.76$~dB / $+0.4803$ SSIM vs.\ $+6.53$~dB for \texttt{gauss5} and $+5.52$~dB for blind-$\sigma$ BM3D) and crushes \texttt{blurry+noisy} ($+5.71$ vs.\ $+2.22$~dB), while nearly matching DCP on haze ($+12.99$ vs.\ $+14.15$~dB). However, on unseen degradations (\texttt{low\_light}, \texttt{blurry}, \texttt{jpeg}), \texttt{PromptIR} provides near-zero or negative gain, and it alters \texttt{clean} images ($\Delta\text{SSIM}=-0.0406$). Consequently, on our 6-combo composite mix, the modular pipeline achieves higher mean PSNR ($+2.89$ vs.\ $+2.12$~dB).
+Indoor retraining preserves ID accuracy ($0.9148$ exact, $1.0000$ haze F1) while \emph{improving} both OOD sets: Shifted OOD exact match rises $0.7056\to 0.7209$ (\texttt{LL} F1 $0.8798\to 0.9107$), and BSRGAN OOD rises $0.5190\to 0.5477$ (\texttt{LL} F1 $0.7862\to 0.8551$). Operator mismatch sweep (120 ID singles): $\gamma_{\mathrm{inv}}=0.15/0.25/0.40$ gives $+7.77/+11.22/+6.27$~dB; Gaussian $k=3/5/7$ gives $+6.24/+6.63/+6.27$~dB; unsharp $\alpha=0.5/1.0/2.0$ gives $+0.36/+0.65/+0.94$~dB.
 
-\subsection{Per-Combination Ordering Ablation}
-Table~\ref{tab:order} compares $\pi_{\mathrm{fixed}}$, reversed $\pi_{\mathrm{fixed}}$, and the exact inverse of the synthetic forward generator (\texttt{true\_inv}) on realization 0.
+\subsection{Validation-Selected Order and Statistical Reconciliation}
+On 40 DIV2K validation images per subset, \texttt{ValOrder} picks: \texttt{LL}$\to$\texttt{noisy} ($+6.76$~dB val), \texttt{LL}$\to$\texttt{noisy}$\to$\texttt{jpeg} ($+2.55$~dB), \texttt{jpeg}$\to$\texttt{hazy} ($+7.17$~dB), \texttt{LL}$\to$\texttt{hazy} ($+1.03$~dB), \texttt{blurry}$\to$\texttt{noisy} ($+4.73$~dB), and \texttt{blurry}$\to$\texttt{jpeg} ($+0.03$~dB). On realization 0, splitting the $1.31$~dB gap between \texttt{Oracle+Sup} ($+3.0958$~dB) and \texttt{TRUE Oracle} ($+4.4013$~dB) yields \textbf{order gain} (\texttt{BestPerm} on full true set with \texttt{Sup}: $+3.8286$~dB) $= +0.7329$~dB ($56.1\%$) and \textbf{subset-selection gain} $= +0.5727$~dB ($43.9\%$).
 
-\begin{table}[t]
+Table~\ref{tab:stats} reports paired Wilcoxon tests and 10,000-resample cluster bootstrap 95\% CIs over $N=120$ source images using the exact same pooled 3-seed $\times$ 3-realization pairing.
+
+\begin{table}[!t]
 \centering
-\caption{Per-Combination Ordering Ablation ($\Delta$PSNR dB / $\Delta$SSIM, Realization 0) Using True Degradation Labels.}
-\label{tab:order}
-\scriptsize
-\setlength{\tabcolsep}{3.5pt}
-\begin{tabular}{lccc}
-\toprule
-Combo & $\pi_{\mathrm{fixed}}$ & Reverse $\pi_{\mathrm{fixed}}$ & \texttt{true\_inv} \\
-\midrule
-\texttt{blurry+jpeg\_compressed} & $-0.22 / -0.0158$ & $-0.48 / -0.0351$ & $-0.22 / -0.0158$ \\
-\texttt{blurry+noisy}            & $+2.22 / +0.0865$ & $+2.23 / +0.0968$ & $+2.22 / +0.0865$ \\
-\texttt{hazy+jpeg\_compressed}   & $+7.60 / +0.1406$ & $+7.25 / +0.1233$ & $+7.60 / +0.1406$ \\
-\texttt{low\_light+hazy}         & $\mathbf{+1.44} / +0.1041$ & $-0.46 / +0.1083$ & $-0.46 / +0.1083$ \\
-\texttt{low\_light+noisy}        & $+2.92 / +0.2126$ & $\mathbf{+6.67} / +0.2179$ & $+2.92 / +0.2126$ \\
-\texttt{ll+noisy+jpeg}           & $+2.17 / +0.1166$ & $+2.55 / +0.1155$ & $+2.17 / +0.1166$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Exact inverse ordering is \emph{not} universally optimal for imperfect classical operators: on \texttt{low\_light+hazy}, brightening before dehazing ($\pi_{\mathrm{fixed}}$: $+1.44$~dB) outperforms the true inverse ($-0.46$~dB), whereas on \texttt{low\_light+noisy}, applying \texttt{gamma\_0.25} before \texttt{gauss5} (reverse: $+6.67$~dB) dramatically outperforms denoising first ($+2.92$~dB). This explains why fixed-order scheduling leaves $+1.31$~dB on the table relative to the brute-force \texttt{TRUE Oracle} ($+4.39$ vs.\ $+3.09$~dB).
-
-\subsection{Statistical Tests and Clean-Gate Equivalence (TOST)}
-Table~\ref{tab:stats} summarizes 10,000-resample cluster bootstrap 95\% CIs and paired Wilcoxon signed-rank tests over $N=120$ source images for all three seeds.
-
-\begin{table}[t]
-\centering
-\caption{Cluster Bootstrap 95\% CIs and Wilcoxon Tests ($N=120$ Source Images, 3 Realizations Mean, All 3 Seeds).}
+\caption{Reconciled Pooled Stats ($N=120$ Source Images, Mean of 3 Seeds $\times$ 3 Realizations, Same Pairing for CI and Wilcoxon).}
 \label{tab:stats}
 \scriptsize
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{clccc}
-\toprule
-Seed & Comparison ($\Delta$PSNR dB) & Mean & 95\% CI & $p_{\mathrm{Wilcox}}$ \\
-\midrule
-42 & \texttt{ML+G+S} $-$ \texttt{Single+Rule}    & $+1.4447$ & $[+1.1573, +1.7307]$ & $<10^{-6}$ \\
-43 & \texttt{ML+G+S} $-$ \texttt{Single+Rule}    & $+1.5918$ & $[+1.3246, +1.8545]$ & $<10^{-6}$ \\
-44 & \texttt{ML+G+S} $-$ \texttt{Single+Rule}    & $+1.4931$ & $[+1.2104, +1.7589]$ & $<10^{-6}$ \\
-\midrule
-42 & \texttt{ML+G+S} $-$ \texttt{ML+Rule}        & $+0.4726$ & $[+0.4338, +0.5136]$ & $<10^{-6}$ \\
-43 & \texttt{ML+G+S} $-$ \texttt{ML+Rule}        & $+0.4700$ & $[+0.4303, +0.5111]$ & $<10^{-6}$ \\
-44 & \texttt{ML+G+S} $-$ \texttt{ML+Rule}        & $+0.4593$ & $[+0.4191, +0.5008]$ & $<10^{-6}$ \\
-\midrule
-42 & \texttt{ML+G+S} $-$ \texttt{NaiveOracle}    & $+0.2231$ & $[+0.0898, +0.3414]$ & $<10^{-6}$ \\
-43 & \texttt{ML+G+S} $-$ \texttt{NaiveOracle}    & $+0.2538$ & $[+0.1352, +0.3604]$ & $<10^{-6}$ \\
-44 & \texttt{ML+G+S} $-$ \texttt{NaiveOracle}    & $+0.1911$ & $[+0.0664, +0.3038]$ & $<10^{-6}$ \\
-\midrule
-42 & \texttt{ML+G+S} $-$ \texttt{Oracle+Sup}     & $-0.2545$ & $[-0.3806, -0.1439]$ & $0.00026$ \\
-43 & \texttt{ML+G+S} $-$ \texttt{Oracle+Sup}     & $-0.2239$ & $[-0.3337, -0.1265]$ & $0.00074$ \\
-44 & \texttt{ML+G+S} $-$ \texttt{Oracle+Sup}     & $-0.2865$ & $[-0.4071, -0.1801]$ & $2\times 10^{-6}$ \\
-\midrule
-42 & \texttt{ML+G+S} $-$ \texttt{TRUE Oracle}    & $-1.5044$ & $[-1.6678, -1.3479]$ & -- \\
-43 & \texttt{ML+G+S} $-$ \texttt{TRUE Oracle}    & $-1.5121$ & $[-1.6935, -1.3446]$ & -- \\
-44 & \texttt{ML+G+S} $-$ \texttt{TRUE Oracle}    & $-1.5666$ & $[-1.7411, -1.4042]$ & -- \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\textbf{Formal TOST equivalence for the clean gate.} Comparing \texttt{ML+Gate+Suppress} directly against ungated \texttt{ML+Suppress} isolates the clean gate. On all $2{,}160$ degraded ID image-realization pairs per seed, the clean gate triggered \textbf{$0/2{,}160$ times} for seeds 42, 43, and 44 ($\Delta\mathrm{PSNR}=0.0$, $\Delta\mathrm{SSIM}=0.0$, $p_{\mathrm{TOST}}=0.0$, strictly equivalent within $\pm 0.10$~dB and $\pm 0.005$ SSIM). On the 120 clean control images, false positives fell from $4, 5, 7$ ($3.3\%$--$5.8\%$) to $0, 0, 0$ ($0.0\%$), improving mean clean SSIM by $+0.0173$ ($90\%$ CI $[+0.0028, +0.0318]$), $+0.0192$ ($[+0.0043, +0.0341]$), and $+0.0223$ ($[+0.0071, +0.0374]$).
-
-\subsection{Blind-$\sigma$ BM3D Denoising Comparison}
-On all 120 test images degraded with Gaussian noise ($\sigma\sim\mathcal{U}(30,60)$), parameter-free \texttt{gauss5} attains $+6.5016\pm 1.7750$~dB / $+0.2592\pm 0.0849$ SSIM in $0.19\pm 0.07$~ms. Blind-$\sigma$ BM3D using a MAD wavelet estimator ($\hat{\sigma}=27.59\pm 5.03$, underestimating true $\sigma$) achieves $+5.5247\pm 0.8194$~dB / $+0.2386\pm 0.0411$ SSIM in $3{,}402.1\pm 1{,}198.1$~ms. By contrast, oracle fixed-$\sigma=45$ BM3D (30 images) reaches $+8.85\pm 1.69$~dB / $+0.4194$ SSIM in $3{,}519.9$~ms, highlighting that BM3D's advantage over \texttt{gauss5} depends strongly on accurate noise-level estimation.
-
-\subsection{Multi-Resolution Warmed-Up Timing and Memory}
-Table~\ref{tab:timing} reports synchronized, warmed-up GPU timing on an RTX~4050 (6~GB VRAM) across 15 DIV2K images resized to $224\times 224$, $512\times 512$, and native 2K ($2040\times 1404$).
-
-\begin{table}[t]
-\centering
-\caption{Warmed-Up End-to-End Latency (ms/image) and VRAM Across Resolutions on RTX~4050 Laptop GPU (6~GB).}
-\label{tab:timing}
-\scriptsize
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{lccc}
 \toprule
-Pipeline & $224\times 224$ & $512\times 512$ & 2K ($2040\times 1404$) \\
+Comparison ($\Delta$PSNR dB) & Mean & 95\% CI & $p_{\mathrm{Wilcox}}$ \\
 \midrule
-\texttt{ML+Rule} (1$\times$ResNet, tuned bank)         & $29.24$ & $72.67$ & $718.74$ \\
-\texttt{ML+Gate+Suppress} (2$\times$ResNet, tuned bank)& $\mathbf{34.65}$ & $\mathbf{79.90}$ & $\mathbf{734.81}$ \\
-\texttt{ML+Gate+SmartNLM} (blur+noise)        & $230.44$ & $527.66$ & $1{,}581.23$ \\
-\texttt{PromptIR} (35.6M, fp32)               & $157.14$ & $895.70$ & OOM \\
+\texttt{ML+G+S+LG} $-$ \texttt{always\_g5+gam} & $+6.3069$ & $[+6.0259, +6.5646]$ & $1.97{\times}10^{-21}$ \\
+\texttt{ML+G+S+LG} $-$ \texttt{Single+Rule}$(\tau^*)$ & $+0.6277$ & $[+0.4766, +0.7855]$ & $7.76{\times}10^{-14}$ \\
+\texttt{ML+G+S+LG} $-$ \texttt{ML+Rule}        & $+0.6285$ & $[+0.4591, +0.7887]$ & $2.84{\times}10^{-11}$ \\
+\texttt{ML+G+S+LG} $-$ \texttt{NaiveOracle}    & $+0.4216$ & $[+0.2078, +0.6217]$ & $7.53{\times}10^{-6}$ \\
+\texttt{ML+G+S+LG} $-$ \texttt{Oracle+Sup}     & $-0.0349$ & $[-0.2370, +0.1584]$ & $0.302$ \\
+\texttt{ML+G+VO+LG} $-$ \texttt{ML+G+S+LG}     & $+0.6215$ & $[+0.5601, +0.6775]$ & $4.14{\times}10^{-19}$ \\
+\texttt{ML+G+S} $-$ \texttt{NaiveOracle}       & $+0.2344$ & $[+0.1069, +0.3473]$ & $4.75{\times}10^{-9}$ \\
+\texttt{ML+G+S} $-$ \texttt{Oracle+Sup}        & $-0.2220$ & $[-0.3379, -0.1216]$ & $1.36{\times}10^{-4}$ \\
 \bottomrule
-\multicolumn{4}{l}{\scriptsize Peak eval VRAM: $2\times$ResNet-18 = $106.5$~MB ($224^2$); \texttt{PromptIR} = $673$~MB ($224^2$), $2{,}525$~MB ($512^2$).}
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
-At $224\times 224$, \texttt{ML+Gate+Suppress} runs $4.5\times$ faster than \texttt{PromptIR} ($34.7$ vs.\ $157.1$~ms) with $6.3\times$ lower VRAM ($106.5$ vs.\ $673$~MB). At $512\times 512$, the speedup grows to $11.2\times$ ($79.9$ vs.\ $895.7$~ms) with $23.7\times$ lower VRAM ($2{,}525$~MB for \texttt{PromptIR}). At native 2K ($2040\times 1404$), the classical pipeline finishes in $734.8$~ms without tiling, while untiled fp32 \texttt{PromptIR} exhausts the 6~GB GPU memory.
+Across \emph{all} $3{,}960$ degraded ID inputs per seed ($2{,}160$ composites + $1{,}800$ singles), the clean gate triggered $0/2{,}160$ composites and $3,3,4$ singles out of $1{,}800$ (totals: $3/3{,}960$, $3/3{,}960$, $4/3{,}960$; exact Clopper-Pearson 95\% upper bounds $\le 0.196\%, 0.196\%, 0.231\%$), while eliminating clean FPs ($4,5,7\to 0,0,0$). On the same 30 Gaussian-noisy images, \texttt{gauss5} scores $+6.5440\pm 1.5296$~dB ($0.20$~ms), blind-$\sigma$ BM3D ($\hat{\sigma}\approx 27.6$) scores $+5.3530\pm 0.9970$~dB ($2{,}900.8$~ms), and oracle fixed-$\sigma=45$ BM3D scores $+8.8538\pm 1.6883$~dB ($2{,}906.0$~ms).
 
-\subsection{Paired Real-World Benchmarks and NR-IQA}
-Table~\ref{tab:real_paired} presents paired PSNR/SSIM evaluation on the full \textbf{LOL-v1 \texttt{eval15}} test set (15 pairs, $400\times 600$) and the full \textbf{SIDD validation} set (1,280 patches, $256\times 256$).
+\subsection{Matched-Resolution VRAM, Latency Breakdown, and Native 2K Voting}
+Table~\ref{tab:timing} compares GPU ResNet-18 passes + CPU OpenCV/SciPy operators (AMD Ryzen~7~8845HS) against tiled fp16 \texttt{PromptIR} (tile $512$, overlap $32$) at matched resolutions on an RTX~4050 (6~GB).
 
-\begin{table}[t]
+\begin{table}[!t]
 \centering
-\caption{Full Paired Real-World Benchmarks: LOL-v1 \texttt{eval15} (15 Pairs) and SIDD Validation (All 1,280 Patches).}
-\label{tab:real_paired}
+\caption{Matched-Resolution VRAM, GPU/CPU Latency Breakdown (ms), and Tiled fp16 \texttt{PromptIR} (15 DIV2K Images).}
+\label{tab:timing}
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
-\begin{tabular}{llccc}
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccccc}
 \toprule
-Dataset & Method & PSNR (dB) & SSIM & Target Hit \\
+Res. & Gate & ML & ResNet VRAM & \texttt{hazy} (CPU) & Other Ops & \texttt{PromptIR} (fp16) & \texttt{PromptIR} VRAM \\
 \midrule
-LOL \texttt{eval15} & Input                  & $7.77$ & $0.1914$ & -- \\
-($n=15$)            & \texttt{PromptIR} (35.6M) & $7.78$ & $0.1880$ & -- \\
-                    & \texttt{gamma\_0.25} (oracle op.) & $\mathbf{16.88}$ & $\mathbf{0.6354}$ & -- \\
-                    & \textbf{\texttt{ML+Gate+Suppress}} & $16.58$ & $0.5991$ & $15/15$ ($100\%$) \\
-\midrule
-SIDD val            & Input                  & $23.66$ & $0.3281$ & -- \\
-($n=1{,}280$)       & \texttt{PromptIR} (35.6M) & $24.32$ & $0.3785$ & -- \\
-                    & \texttt{gauss5} (oracle op.) & $\mathbf{28.88}$ & $\mathbf{0.6038}$ & -- \\
-                    & \texttt{ML+Gate+Suppress} & $11.20$ & $0.2772$ & $1{,}120/1{,}280$ ($87.5\%$) \\
+$224^2$          & $7.93$  & $6.70$  & $372.1$~MB & $13.18$  & $1.69$  & $125.42$   & $656.8$~MB \\
+$512^2$          & $7.44$  & $7.15$  & $372.1$~MB & $73.46$  & $2.07$  & $476.59$   & $1{,}625.5$~MB \\
+2K ($2040{\times}1404$) & $38.86$ & $36.39$ & $372.1$~MB & $684.14$ & $26.37$ & $8{,}036.59$ & $1{,}625.5$~MB \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
+\par\vspace{2pt}{\raggedright\scriptsize Other Ops = CPU \texttt{jpeg}+\texttt{noisy}+\texttt{LL}+\texttt{blurry}. \texttt{PromptIR} uses tile $=512$, overlap $=32$, fp16.\par}
 \end{table}
 
-These two full real-world benchmarks expose both the promise and the primary weakness of synthetic-to-real transfer:
-\begin{itemize}
-\item \textbf{LOL-v1 \texttt{eval15} (success):} The detector hits \texttt{low\_light} on $15/15$ images ($13/15$ exact \texttt{low\_light}, $2/15$ \texttt{blurry+low\_light}, $0/15$ gated clean), raising PSNR by $+8.80$~dB ($7.77\rightarrow 16.58$~dB) and SSIM by $+0.4077$ ($0.1914\rightarrow 0.5991$), nearly matching the oracle \texttt{gamma\_0.25} operator ($16.88$~dB).
-\item \textbf{SIDD val (critical failure diagnosis):} The detector \emph{does} detect real smartphone noise on $1{,}120/1{,}280$ patches ($87.5\%$, $0/1{,}280$ gated clean). However, because indoor smartphone patches have lower luminance than sunlit DIV2K crops, \textbf{\texttt{low\_light} falsely fires on $1{,}099/1{,}280$ ($85.9\%$)} patches, \texttt{blurry} on $913/1{,}280$ ($71.3\%$), and \texttt{hazy} on $477/1{,}280$ ($37.3\%$). Applying aggressive $\gamma_{\mathrm{inv}}=0.25$ to normal-exposure noisy patches collapses overall PSNR from $23.66$ to $11.20$~dB. By contrast, \texttt{gauss5} alone achieves $28.88$~dB ($+5.22$~dB), the 26 exact \texttt{noisy}-only predictions jump from $20.17$ to $25.49$~dB ($+5.32$~dB), and the 181 patches without false-positive \texttt{low\_light} improve from $22.42$ to $24.20$~dB ($+1.78$~dB).
-\end{itemize}
+On 90 synthetic native 2K composite pairs ($15\times 6$), downsampling inputs to $224^2$ erases high-frequency cues: original \texttt{bce\_mixed} drops to $0.0000$ exact match ($\mu$-F1 $=0.3952$, $\Delta$PSNR $=+1.97$~dB), and \texttt{indoor\_bce\_mixed} gets $0.1444$ ($\mu$-F1 $=0.5000$, $+2.39$~dB). Replacing resize with native \textbf{5-patch voting} (only $57.03$~ms GPU time, $141\times$ faster than tiled fp16 \texttt{PromptIR}) raises \texttt{5patch\_mean} to $0.5222$ exact ($\mu$-F1 $=0.8085$, $\Delta$PSNR $=+3.71$~dB) and \texttt{5patch\_max} to $0.5889$ exact ($\mu$-F1 $=0.9057$, Mac-F1 $=0.9005$, $+2.79$~dB).
 
-Table~\ref{tab:nriqa} reports no-reference IQA (NIQE $\downarrow$ and MUSIQ $\uparrow$ via \texttt{pyiqa}) on the 16-image real-world subset (4 images each from LOL, RealBlur, RESIDE-RTTS, and SIDD, max side resized to 800~px).
+\subsection{Full Paired Real-World Benchmarks (LOL, SIDD, RealBlur-J)}
+Table~\ref{tab:real} presents all three full paired real-world benchmarks—zero training overlap with any evaluation set—clustered by scene where applicable (40 SIDD scenes, 50 RealBlur-J scenes).
 
-\begin{table}[t]
+\begin{table}[!t]
 \centering
-\caption{Mean No-Reference IQA (NIQE $\downarrow$, MUSIQ $\uparrow$) on the 16-Image Real-World Set (4 Images/Dataset).}
-\label{tab:nriqa}
+\caption{Full Paired Real-World Benchmarks: LOL-v1 \texttt{eval15} (15 Low + 15 Normal), SIDD Val (1,280 / 40 Scenes), and Official RealBlur-J Test (980 / 50 Scenes).}
+\label{tab:real}
 \scriptsize
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{lcccccc}
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcccc}
 \toprule
-Dataset & \multicolumn{3}{c}{NIQE $\downarrow$} & \multicolumn{3}{c}{MUSIQ $\uparrow$} \\
-\cmidrule(lr){2-4}\cmidrule(lr){5-7}
- & In & Ours & \texttt{PromptIR} & In & Ours & \texttt{PromptIR} \\
+Dataset & Method & PSNR (dB) & SSIM & Target Hit & False \texttt{LL} \\
 \midrule
-LOL ($n=4$)      & $7.54$ & $7.80$ & $10.53$ & $36.62$ & $\mathbf{47.99}$ & $36.99$ \\
-RealBlur ($n=4$) & $7.11$ & $\mathbf{5.49}$ & $7.99$ & $34.06$ & $\mathbf{42.17}$ & $34.49$ \\
-RTTS ($n=4$)     & $5.22$ & $4.97$ & $\mathbf{4.48}$ & $51.76$ & $50.68$ & $\mathbf{52.73}$ \\
-SIDD ($n=4$)     & $5.33$ & $5.46$ & $6.17$ & $54.67$ & $\mathbf{57.70}$ & $54.46$ \\
+LOL \texttt{eval15} & \texttt{Input}                    & $7.77$  & $0.1914$ & --      & -- \\
+(15 low, 15 norm)   & \texttt{PromptIR} (3-task zs)     & $7.78$  & $0.1880$ & --      & -- \\
+                    & \texttt{PromptIR-5task FT}        & $16.04$ & $\mathbf{0.6707}$ & -- & -- \\
+                    & \texttt{always\_gamma\_0.25}      & $\mathbf{16.88}$ & $0.6354$ & -- & -- \\
+                    & \texttt{bce\_mixed}               & $16.58$ & $0.5991$ & $15/15$ & $0/15$ \\
+                    & \texttt{indoor} (fixed $\gamma$)  & $\mathbf{16.88}$ & $0.6354$ & $15/15$ & $0/15$ \\
+                    & \texttt{indoor} (adapt.\ $\gamma$)& $16.06$ & $0.6379$ & $15/15$ & $0/15$ \\
+\midrule
+SIDD val            & \texttt{Input}                    & $23.66$ & $0.3281$ & -- & -- \\
+(1,280 / 40 scenes) & \texttt{PromptIR} (3-task zs)     & $24.32$ & $0.3785$ & -- & -- \\
+                    & \texttt{PromptIR-5task FT}        & $19.39$ & $0.2779$ & -- & -- \\
+                    & \texttt{always\_gauss5}           & $\mathbf{28.88}$ & $\mathbf{0.6038}$ & -- & -- \\
+                    & \texttt{bce\_mixed} (no guard)    & $11.20$ & $0.2751$ & $87.5\%$ & $85.2\%$ \\
+                    & \texttt{bce\_mixed} + \texttt{LG} & $14.13$ & $0.2924$ & $87.5\%$ & $54.5\%$ \\
+                    & \texttt{indoor} (fixed $\gamma$)  & $20.08$ & $0.4255$ & $93.8\%$ & $36.3\%$ \\
+                    & \texttt{indoor} (adapt.\ $\gamma$)& $21.42$ & $0.4363$ & $\mathbf{93.8\%}$ & $\mathbf{36.3\%}$ \\
+\midrule
+RealBlur-J test     & \texttt{Input}                    & $\mathbf{26.53}$ & $\mathbf{0.7970}$ & -- & -- \\
+(980 / 50 scenes)   & \texttt{PromptIR} (3-task zs)     & $25.32$ & $0.7312$ & -- & -- \\
+                    & \texttt{PromptIR-5task FT}        & $16.25$ & $0.5344$ & -- & -- \\
+                    & \texttt{always\_unsharp}          & $23.12$ & $0.6833$ & -- & -- \\
+                    & \texttt{always\_gamma\_0.25}      & $7.77$  & $0.3938$ & -- & -- \\
+                    & \texttt{bce\_mixed}               & $18.05$ & $0.5837$ & $2.1\%$ & $41.6\%$ \\
+                    & \texttt{indoor} (resize-$224^2$)  & $20.54$ & $0.6328$ & $0.2\%$ & $40.3\%$ \\
+                    & \texttt{indoor} (5-patch mean)    & $21.23$ & $0.6386$ & $4.5\%$ & $\mathbf{33.1\%}$ \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
+\par\vspace{2pt}{\raggedright\scriptsize SIDD and RealBlur-J report scene-level means ($N=40$ and $N=50$ scenes). Target Hit = \texttt{low\_light} (LOL), \texttt{noisy} (SIDD), \texttt{blurry} (RealBlur-J).\par}
 \end{table}
 
-On \textbf{RTTS} real haze, our pipeline improves NIQE ($5.22\rightarrow 4.97$), though \texttt{PromptIR} achieves the best dehazing scores ($4.48$ NIQE, $52.73$ MUSIQ). Note that on \textbf{RealBlur} ($n=4$), our detector predicted \texttt{low\_light} on all $4/4$ images ($0/4$ \texttt{blurry}); the NIQE/MUSIQ improvement reflects brightening dark scenes rather than deblurring. Qualitative visual comparisons appear in Figs.~\ref{fig:real} and~\ref{fig:multi}.
+Three findings stand out from Table~\ref{tab:real}:
+\begin{enumerate}
+\item \textbf{LOL-v1 \texttt{eval15}:} \texttt{indoor\_bce\_mixed} predicts the exact \texttt{low\_light} label on all $15/15$ dark inputs with $0/15$ false positives on the 15 normal-light images, matching \texttt{always\_gamma\_0.25} exactly ($16.88$~dB) and beating \texttt{PromptIR-5task FT} in PSNR ($16.88$ vs.\ $16.04$~dB, though \texttt{PromptIR-5task FT} reaches higher SSIM at $0.6707$).
+\item \textbf{SIDD validation (40 scenes):} Indoor retraining boosts noise recall ($87.5\%\to 93.8\%$), slashes false \texttt{low\_light} ($85.2\%\to 36.3\%$), false \texttt{blurry} ($71.3\%\to 25.1\%$), and false \texttt{hazy} ($37.3\%\to 6.3\%$), lifting scene-mean PSNR by $+10.22$~dB ($11.20\to 21.42$~dB, 95\% CI vs.\ input $[-4.89, +0.23]$) and SSIM by $+0.1612$ ($0.2751\to 0.4363$, above input $0.3281$). Crucially, \textbf{\texttt{PromptIR-5task FT} drops even further to $19.39$~dB / $0.2779$ SSIM} ($-2.03$~dB below ours). Still, constant \texttt{gauss5} ($28.88$~dB) outperforms all synthetic-trained detectors.
+\item \textbf{RealBlur-J (980 official test pairs, 50 scenes):} Every method drops below \texttt{Input} ($26.53$~dB), including \texttt{always\_unsharp} ($-3.42$~dB), zero-shot \texttt{PromptIR} ($-1.22$~dB), and especially \texttt{PromptIR-5task FT} ($16.25$~dB, $-10.28$~dB). Indoor retraining + 5-patch voting recovers $+3.18$~dB over \texttt{bce\_mixed} ($18.05\to 21.23$~dB, CI $[-7.42, -3.32]$), beating \texttt{PromptIR-5task FT} by $+4.98$~dB, because real camera-shake blur differs sharply from truncated synthetic Gaussian blur and dark night scenes still trigger $33.1\%$ \texttt{low\_light}.
+\end{enumerate}
 
-\begin{figure}[t]
+Qualitative examples are shown in Figs.~\ref{fig:real} and~\ref{fig:multi}.
+
+\begin{figure}[!t]
 \centering
-\includegraphics[width=\columnwidth]{real_world_grid.png}
-\caption{Qualitative zero-shot real-world examples (2 images each from LOL, RealBlur, RESIDE-RTTS, and SIDD). In a single qualitative observation on \texttt{rtts\_2}, applying CLAHE before DCP reduces over-darkening, though this is not evaluated as a formal method.}
+\includegraphics[width=\columnwidth,height=0.35\textheight,keepaspectratio]{real_world_grid.png}
+\caption{Qualitative real-world examples (2 images each from LOL, RealBlur, RESIDE-RTTS, and SIDD). Illustrative only; full quantitative results are in Table~\ref{tab:real}.}
 \label{fig:real}
 \end{figure}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{multi_method_comparison.png}
-\caption{Overview comparison across methods on composite test pairs (seed 43). Note that plotted latencies ($13$--$42$~ms) reflect a single un-warmed seed-43 run and differ from the synchronized, warmed-up multi-resolution benchmarks reported in Table~\ref{tab:timing}.}
-\label{fig:method_comp}
-\end{figure}
-
-\begin{figure}[t]
+\begin{figure}[!t]
 \centering
 \includegraphics[width=\columnwidth]{results_multi_grid.png}
-\caption{Visual comparison on representative composite synthetic test combinations.}
+\caption{Qualitative outputs on representative synthetic composite test combinations.}
 \label{fig:multi}
 \end{figure}
 
 \section{Limitations}
 \begin{enumerate}
-\item \textbf{Real-world false-positive \texttt{low\_light} triggers.} As shown on all 1,280 SIDD validation patches, training solely on synthetic extreme darkening ($\gamma\sim\mathcal{U}(3.5,5.0)$) causes severe over-triggering on real indoor scenes ($85.9\%$ FP), turning a $+5.22$~dB denoising gain into $-12.46$~dB overall. Incorporating real negative/indoor exposures and adaptive luminance-gated gamma is the highest-impact future fix.
-\item \textbf{No full paired RealBlur-J evaluation.} Due to the 13~GB archive size of RealBlur-J, we report only 4 qualitative/NR-IQA RealBlur examples alongside full LOL \texttt{eval15} and full SIDD validation.
-\item \textbf{Weak classical operators for blur and JPEG.} Unsharp masking ($+0.92$~dB) and bilateral filtering ($+0.37$~dB) leave substantial room for lightweight learned specialists (for example, swapping in compact neural denoisers/deblurrers only when detected).
-\item \textbf{Zero-shot \texttt{PromptIR} scope.} Our pretrained \texttt{PromptIR} baseline covers dehazing, deraining, and Gaussian denoising; fine-tuning an all-in-one neural baseline on all five degradations would yield a stricter neural upper bound.
-\item \textbf{Dual-network gate overhead.} The clean gate adds a second 11.2M-parameter ResNet-18 pass, and while it achieves $0/120$ FP on synthetic clean images, on 4 real SIDD photos it incorrectly gated $3/4$ as clean (though $0/1{,}280$ on the full SIDD validation crop set).
-\item \textbf{No local agentic LLM baseline.} API quotas prevented benchmarking MAIR or AgenticIR on our 720 pairs; published runtimes are cited for scale only.
+\item \textbf{Residual real-world gap.} Even after leak-free \texttt{LOL our485} retraining, false \texttt{low\_light} remains $36.3\%$ on SIDD ($21.42$ vs.\ $28.88$~dB for fixed \texttt{gauss5}) and $33.1\%$ on RealBlur-J ($21.23$ vs.\ $26.53$~dB input). Adding diverse normal-light real datasets (plus real motion-blur kernels instead of truncated Gaussians) is the clear next step.
+\item \textbf{Weak blur/JPEG operators.} Unsharp masking ($+0.92$~dB synthetic, $-3.42$~dB on RealBlur-J) and bilateral filtering ($+0.37$~dB) limit absolute PSNR; pairing our fast 5-patch detector with lightweight learned specialists is promising future work.
+\item \textbf{Shorter fine-tune budget for \texttt{PromptIR-5task FT}.} Due to 6~GB VRAM limits, \texttt{PromptIR-5task FT} trained on $96^2$ crops for 10 epochs ($1{,}120$ samples/epoch). Longer high-resolution training with real indoor data could improve its absolute scores.
+\item \textbf{No local LLM-agent run.} API budget constraints precluded executing MAIR or AgenticIR on our 720 pairs; published runtimes are quoted for scale only.
 \end{enumerate}
 
 \section{Conclusion}
-We presented a reproducible empirical evaluation of multi-label degradation detection driving fixed classical restoration toolchains. A 3-seed $2\times 2$ factorial established that mixed training data accounts for most of the gain over single-label pipelines, while BCE consistently edges soft-target softmax ($92.27\%$ vs.\ $91.34\%$ exact match). Frozen conflict-aware suppression and a TOST-verified two-stage clean gate ($0/2{,}160$ degraded pairs gated per seed, $p_{\mathrm{TOST}}=0.0$) yield $+2.89$~dB on ID mixtures (exceeding the fixed-operator \texttt{NaiveOracle} at $+2.63$~dB, cluster-bootstrap 95\% CIs in Table~\ref{tab:stats}) and $+2.45$~dB on a shifted OOD generator, while remaining below \texttt{Oracle+Suppress} ($+3.09$~dB) and a brute-force \texttt{TRUE Oracle} ($+4.39$~dB). The pipeline runs $4.5\times$--$11.2\times$ faster than zero-shot \texttt{PromptIR} at $224^2$--$512^2$ and completes native 2K ($734.8$~ms) without tiling. Full paired real-world benchmarks (LOL \texttt{eval15}: $+8.80$~dB; SIDD 1,280 patches: $87.5\%$ \texttt{noisy} recall but $85.9\%$ false-positive \texttt{low\_light}) cleanly delineate both what lightweight classical routing achieves today and the exact exposure domain-gap bottlenecks remaining for real-world deployment.
+We presented a controlled empirical study of ResNet-18 multi-label degradation detection driving classical OpenCV/SciPy operators across synthetic, OOD, native 2K, and three full paired real-world benchmarks—benchmarked directly against both zero-shot and same-data fine-tuned \texttt{PromptIR} (35.6M params). Adding leak-free real indoor data (\texttt{LOL our485}), adaptive gamma, validation-selected stage orders, and $57.0$~ms native 2K 5-patch voting lifts ID gain to $+4.09$~dB, BSRGAN OOD to $+3.51$~dB (above fine-tuned \texttt{PromptIR} at $+3.43$~dB), native 2K $\mu$-F1 from $0.3952$ to $0.9057$, LOL \texttt{eval15} to $16.88$~dB ($15/15$ exact, $0/15$ FP), SIDD by $+10.22$~dB ($11.20\to 21.42$~dB), and RealBlur-J by $+3.18$~dB ($18.05\to 21.23$~dB). Because fine-tuned 5-task \texttt{PromptIR} fails even more severely on SIDD ($19.39$~dB) and RealBlur-J ($16.25$~dB), the primary bottleneck in composite restoration is synthetic-to-real degradation physics—not simply choosing classical operators over neural backbones.
 
-\section*{Data and Code Availability}
-Source code, pinned environment dependencies (\texttt{requirements.txt}), evaluation scripts (\texttt{train\_controls.py}, \texttt{solve\_all\_issues.py}, \texttt{run\_extra\_benchmarks.py}), and all CSV logs are available at \url{https://github.com/Yash242245/MAIR_Project_V2}. (Note: this repository is an independent research project and is not affiliated with the official MAIR~\cite{mair} repository.)
+\section*{Acknowledgment, Contributions, and Disclosure}
+Yash Pahariya implemented the code, ran all experiments, and wrote the manuscript. Dr.\ Naveen Tiwari supervised the project, advised on experimental design, and reviewed the paper. Code, pinned dependencies, and CSV outputs are available at \url{https://github.com/Yash242245/MAIR_Project_V2} (independent of the official MAIR~\cite{mair} repository). AI coding/editing tools assisted with script debugging and text editing; all numbers and conclusions come from verified local runs checked by the authors.
 
-\begin{thebibliography}{20}
+\begin{thebibliography}{26}
 \bibitem{mair} X.~Jiang, G.~Li, B.~Chen, and J.~Zhang, ``Multi-Agent Image Restoration,'' \emph{Int. J. Comput. Vis.}, vol.~134, no.~5, art.~205, 2026.
+\bibitem{agenticir} K.~Zhu, J.~Gu, Z.~You, Y.~Qiao, and C.~Dong, ``An Intelligent Agentic System for Complex Image Restoration Problems,'' in \emph{Proc. ICLR}, 2025.
 \bibitem{restoreagent} H.~Chen, et al., ``RestoreAgent: Autonomous Image Restoration Agent via Multimodal Large Language Models,'' in \emph{Proc. NeurIPS}, vol.~37, pp.~110643--110666, 2024.
 \bibitem{jarvisir} Y.~Lin, et al., ``JarvisIR: Elevating Autonomous Driving Perception with Intelligent Image Restoration,'' in \emph{Proc. CVPR}, pp.~22369--22380, 2025.
 \bibitem{hybridagent} B.~Li, X.~Li, Y.~Lu, and Z.~Chen, ``Hybrid Agents for Image Restoration,'' in \emph{Proc. CVPR}, pp.~22636--22647, 2026.
+\bibitem{fourkagent} Y.~Zuo, Q.~Zheng, M.~Wu, X.~Jiang, R.~Li, J.~Wang, Y.~Zhang, G.~Mai, L.~V.~Wang, J.~Y.~Zou, X.~Wang, M.-H.~Yang, and Z.~Tu, ``4KAgent: Agentic Any Image to 4K Super-Resolution,'' in \emph{Proc. NeurIPS}, 2025.
 \bibitem{derainagent} Z.~Yu, X.~Chen, R.~Li, Z.~Geng, G.~Sun, H.~Li, and K.~Jiang, ``Derain-Agent: A Plug-and-Play Agent Framework for Rainy Image Restoration,'' \emph{arXiv:2603.11866}, 2026.
 \bibitem{iamagent} Y.~Wei, Y.~Zhang, H.~Zheng, J.~Ren, X.~Xu, Z.~Shi, Z.~Zhang, and M.~Wang, ``IAMAgent: Towards an Interactive and Adaptive Multi-Agent System for Image Restoration,'' \emph{IEEE Trans. Image Process.}, vol.~35, pp.~3127--3140, 2026.
 \bibitem{causalagentir} H.~Gao, ``Causal-AgentIR: Self-Evolving Causal Memory for Adaptive Image Restoration Agents,'' \emph{arXiv:2607.21125}, 2026.
 \bibitem{skillir} J.~Shao, S.~Hu, X.~Zhang, B.~Song, Y.~Jing, X.~Wu, and J.~Wan, ``SkillIR: Evolving Scene-Aware Skills for Agentic Image Restoration,'' \emph{arXiv:2609.21468}, 2026.
+\bibitem{mdir} Y.~Gu, Y.~Meng, X.~Sun, J.~Ji, W.~Ruan, and R.~Ji, ``Mixed Degradation Image Restoration via Local Dynamic Optimization and Conditional Embedding,'' \emph{arXiv:2411.16217}, 2024.
+\bibitem{unirestorer} J.~Lin, Z.~Zhang, W.~Li, R.~Pei, H.~Xu, H.~Zhang, and W.~Zuo, ``UniRestorer: Universal Image Restoration via Adaptively Estimating Image Degradation at Proper Granularity,'' \emph{arXiv:2412.20157}, 2024.
+\bibitem{cart} J.~Jiang, T.~Ding, K.~Zhang, J.~Zhou, T.~Chen, I.~Zharkov, Z.~Zhu, and L.~Liang, ``Learning Where and What to Restore for Composite Image Restoration,'' \emph{arXiv:2503.17915}, 2025.
+\bibitem{divrestore} J.~Wiekiera and M.~\.Zur, ``Divide and Restore: A Modular Task-Decoupled Framework for Universal Image Restoration,'' \emph{arXiv:2603.28658}, 2026.
 \bibitem{rlrestore} K.~Yu, C.~Dong, L.~Lin, and C.~C.~Loy, ``Crafting a Toolchain for Image Restoration by Deep Reinforcement Learning,'' in \emph{Proc. CVPR}, pp.~2443--2452, 2018.
 \bibitem{promptir} V.~Potlapalli, S.~W.~Zamir, S.~Khan, and F.~S.~Khan, ``PromptIR: Prompting for All-in-One Blind Image Restoration,'' in \emph{Proc. NeurIPS}, 2023.
 \bibitem{airnet} B.~Li, X.~Liu, P.~Hu, Z.~Wu, J.~Lv, and X.~Peng, ``All-in-One Image Restoration for Unknown Corruption,'' in \emph{Proc. CVPR}, pp.~17452--17462, 2022.
